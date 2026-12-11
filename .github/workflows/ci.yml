@@ -1,4 +1,4 @@
-﻿name: Build and Push to GHCR
+﻿name: Build, Push, and Open Dev PR
 
 on:
   push:
@@ -10,24 +10,26 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build-and-push:
+  build-and-promote-dev:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
 
     steps:
-      - name: Checkout repository
+      - name: Checkout flask-platform-app
         uses: actions/checkout@v4
+        with:
+          path: app
 
-      - name: Log in to GitHub Container Registry
+      - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels)
+      - name: Extract image metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -38,7 +40,54 @@ jobs:
       - name: Build and push container image
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ./app
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Checkout flask-platform-chart
+        uses: actions/checkout@v6
+        with:
+          repository: aslamkj/flask-platform-chart
+          token: ${{ secrets.CHART_REPO_TOKEN }}
+          path: chart
+
+      - name: Bump image.tag in values-dev.yaml
+        id: bump_tag
+        shell: bash
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NEW_TAG="sha-${SHORT_SHA}"
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          tag = f"sha-{os.environ['GITHUB_SHA'][:7]}"
+          path = Path("chart/values-dev.yaml")
+          content = path.read_text(encoding="utf-8")
+          updated, count = re.subn(
+              r'(?m)^(\s*tag:\s*)["\']?[^"\'\r\n]+["\']?\s*$',
+              rf'\1"{tag}"',
+              content,
+              count=1,
+          )
+          assert count == 1, "Could not find image.tag in chart/values-dev.yaml"
+          path.write_text(updated, encoding="utf-8")
+          print(f"Updated values-dev.yaml tag to {tag}")
+          PY
+          echo "new_tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Open PR to update dev image tag
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.CHART_REPO_TOKEN }}
+          path: chart
+          branch: chore/dev-tag-${{ steps.bump_tag.outputs.new_tag }}
+          delete-branch: true
+          commit-message: "chore(dev): bump image.tag to ${{ steps.bump_tag.outputs.new_tag }}"
+          title: "chore(dev): promote ${{ steps.bump_tag.outputs.new_tag }}"
+          body: |
+            Automated `dev` image tag bump from `${{ github.repository }}@${{ github.sha }}`.
+
+            - Image: `${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.bump_tag.outputs.new_tag }}`
+            - Target file: `values-dev.yaml`
