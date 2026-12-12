@@ -1,4 +1,5 @@
 ﻿import os
+
 from flask import Flask, jsonify
 
 app = Flask(__name__)
@@ -9,12 +10,17 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "info")
 
 @app.route("/")
 def index():
-    return jsonify({
-        "service": "flask-platform",
-        "env": APP_ENV,
-        "log_level": LOG_LEVEL,
-        "status": "ok"
-    }), 200
+    return (
+        jsonify(
+            {
+                "service": "flask-platform",
+                "env": APP_ENV,
+                "log_level": LOG_LEVEL,
+                "status": "ok",
+            }
+        ),
+        200,
+    )
 
 
 @app.route("/healthz")
