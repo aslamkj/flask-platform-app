@@ -1,11 +1,20 @@
 ﻿import os
 
 from flask import Flask, jsonify
+import redis
 
 app = Flask(__name__)
 
 APP_ENV = os.getenv("APP_ENV", "dev")
 LOG_LEVEL = os.getenv("LOG_LEVEL", "info")
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
+redis_client = redis.Redis.from_url(
+    REDIS_URL,
+    decode_responses=True,
+    socket_connect_timeout=1,
+    socket_timeout=1,
+)
 
 
 @app.route("/")
@@ -23,6 +32,15 @@ def index():
     )
 
 
+@app.route("/visits", methods=["GET", "POST"])
+def visits():
+    try:
+        count = redis_client.incr("page_visits")
+        return jsonify({"visits": count, "env": APP_ENV}), 200
+    except redis.RedisError as exc:
+        return jsonify({"error": "redis_unavailable", "detail": str(exc)}), 503
+
+
 @app.route("/healthz")
 def healthz():
     return jsonify({"status": "alive"}), 200
@@ -30,7 +48,20 @@ def healthz():
 
 @app.route("/readyz")
 def readyz():
-    return jsonify({"status": "ready"}), 200
+    try:
+        redis_client.ping()
+        return jsonify({"status": "ready", "redis": "connected"}), 200
+    except redis.RedisError as exc:
+        return (
+            jsonify(
+                {
+                    "status": "not_ready",
+                    "redis": "disconnected",
+                    "detail": str(exc),
+                }
+            ),
+            503,
+        )
 
 
 if __name__ == "__main__":
