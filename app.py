@@ -1,13 +1,21 @@
-﻿import os
+import os
 
 import redis
 from flask import Flask, jsonify
+from prometheus_flask_exporter import PrometheusMetrics
+from prometheus_client import Gauge
 
 app = Flask(__name__)
+metrics = PrometheusMetrics(app)
 
 APP_ENV = os.getenv("APP_ENV", "dev")
 LOG_LEVEL = os.getenv("LOG_LEVEL", "info")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
+redis_ready = Gauge(
+    "flask_platform_redis_ready",
+    "Whether Redis is reachable (1 = ready, 0 = not ready)",
+)
 
 redis_client = redis.Redis.from_url(
     REDIS_URL,
@@ -36,8 +44,10 @@ def index():
 def visits():
     try:
         count = redis_client.incr("page_visits")
+        redis_ready.set(1)
         return jsonify({"visits": count, "env": APP_ENV}), 200
     except redis.RedisError as exc:
+        redis_ready.set(0)
         return jsonify({"error": "redis_unavailable", "detail": str(exc)}), 503
 
 
@@ -50,8 +60,10 @@ def healthz():
 def readyz():
     try:
         redis_client.ping()
+        redis_ready.set(1)
         return jsonify({"status": "ready", "redis": "connected"}), 200
     except redis.RedisError as exc:
+        redis_ready.set(0)
         return (
             jsonify(
                 {
